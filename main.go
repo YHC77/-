@@ -258,13 +258,44 @@ func parseBanner(txt []string) map[string]string {
 		if item == "" {
 			continue
 		}
-		if k, v, ok := strings.Cut(item, "="); ok {
-			banner[strings.TrimSpace(k)] = strings.TrimSpace(v)
-		} else {
+		if !parseBannerKVList(item, banner) {
 			banner[item] = ""
 		}
 	}
 	return banner
+}
+
+func parseBannerKVList(item string, banner map[string]string) bool {
+	fields := strings.Split(item, ",")
+	if len(fields) > 1 {
+		allKV := true
+		for _, field := range fields {
+			if _, _, ok := strings.Cut(strings.TrimSpace(field), "="); !ok {
+				allKV = false
+				break
+			}
+		}
+		if allKV {
+			for _, field := range fields {
+				addBannerKV(field, banner)
+			}
+			return true
+		}
+	}
+	return addBannerKV(item, banner)
+}
+
+func addBannerKV(item string, banner map[string]string) bool {
+	k, v, ok := strings.Cut(strings.TrimSpace(item), "=")
+	if !ok {
+		return false
+	}
+	k = strings.TrimSpace(k)
+	if k == "" {
+		return false
+	}
+	banner[k] = strings.TrimSpace(v)
+	return true
 }
 
 func parsePortRange(raw string) (map[int]struct{}, error) {

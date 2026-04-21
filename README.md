@@ -12,6 +12,7 @@
 - Banner 深度识别：
   - 保留完整 TXT 原始字段
   - 自动提取 `k=v` 到结构化 `banner`（如 `path/model/fwVer/accessType/accessPort`）
+  - 支持 `accessType=https,accessPort=86,model=...` 这类逗号分隔的多字段 TXT 深度解析
 - 输出格式：`text`（示例风格）和 `json`
 
 ## Build
@@ -44,16 +45,47 @@ go run . --cidr 192.168.1.0/24 --ports 1-10000,445,5000 --timeout 5s --output te
 
 ```text
 services:
+9/tcp workstation:
+Name=slw-nas [24:5e:be:69:a3:13]
+IPv4=192.168.1.10
+IPv6=fe80::265e:beff:fe69:a313
+Hostname=slw-nas.local
+TTL=10
 5000/tcp http:
 Name=slw-nas
 IPv4=192.168.1.10
-IPv6=fe80::1
+IPv6=fe80::265e:beff:fe69:a313
 Hostname=slw-nas.local
 TTL=10
 path=/
+5000/tcp qdiscover:
+Name=slw-nas
+IPv4=192.168.1.10
+IPv6=fe80::265e:beff:fe69:a313
+Hostname=slw-nas.local
+TTL=10
+accessType=https,accessPort=86,model=TS-X64,displayModel=TS-464C,fwVer=5.2.9,fwBuildNum=20260214
+device-info:
+Name=slw-nas(AFP)
+IPv4=192.168.1.10
+IPv6=fe80::265e:beff:fe69:a313
+Hostname=slw-nas.local
+TTL=10
+model=Xserve
+548/tcp afpovertcp:
+Name=slw-nas(AFP)
+IPv4=192.168.1.10
+IPv6=fe80::265e:beff:fe69:a313
+Hostname=slw-nas.local
+TTL=10
 answers:
 PTR:
+_workstation._tcp.local
 _http._tcp.local
+_smb._tcp.local
+_qdiscover._tcp.local
+_device-info._tcp.local
+_afpovertcp._tcp.local
 ```
 
 ## JSON Output Example
