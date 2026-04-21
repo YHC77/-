@@ -7,8 +7,9 @@
 ## Features
 
 - 参数输入：`--cidr`、`--ports`、`--timeout`、`--output`
-- mDNS 服务发现：先查 `_services._dns-sd._udp.local.`，失败时自动回退常见服务类型
+- mDNS 服务发现：查询 `_services._dns-sd._udp.local.`，并合并扫描常见服务类型，避免漏掉 `_qdiscover._tcp` 等资产
 - 过滤：仅输出命中 CIDR 且端口命中范围的资产
+- 资产字段：输出 `ip / port / host / hostname / IPv4 / IPv6`
 - Banner 深度识别：
   - 保留完整 TXT 原始字段
   - 自动提取 `k=v` 到结构化 `banner`（如 `path/model/fwVer/accessType/accessPort`）
@@ -47,33 +48,54 @@ go run . --cidr 192.168.1.0/24 --ports 1-10000,445,5000 --timeout 5s --output te
 services:
 9/tcp workstation:
 Name=slw-nas [24:5e:be:69:a3:13]
+IP=192.168.1.10
+Host=slw-nas.local
 IPv4=192.168.1.10
 IPv6=fe80::265e:beff:fe69:a313
 Hostname=slw-nas.local
 TTL=10
 5000/tcp http:
 Name=slw-nas
+IP=192.168.1.10
+Host=slw-nas.local
 IPv4=192.168.1.10
 IPv6=fe80::265e:beff:fe69:a313
 Hostname=slw-nas.local
 TTL=10
 path=/
+Banner:
+path=/
 5000/tcp qdiscover:
 Name=slw-nas
+IP=192.168.1.10
+Host=slw-nas.local
 IPv4=192.168.1.10
 IPv6=fe80::265e:beff:fe69:a313
 Hostname=slw-nas.local
 TTL=10
 accessType=https,accessPort=86,model=TS-X64,displayModel=TS-464C,fwVer=5.2.9,fwBuildNum=20260214
+Banner:
+accessPort=86
+accessType=https
+displayModel=TS-464C
+fwBuildNum=20260214
+fwVer=5.2.9
+model=TS-X64
 device-info:
 Name=slw-nas(AFP)
+IP=192.168.1.10
+Host=slw-nas.local
 IPv4=192.168.1.10
 IPv6=fe80::265e:beff:fe69:a313
 Hostname=slw-nas.local
 TTL=10
 model=Xserve
+Banner:
+model=Xserve
 548/tcp afpovertcp:
 Name=slw-nas(AFP)
+IP=192.168.1.10
+Host=slw-nas.local
 IPv4=192.168.1.10
 IPv6=fe80::265e:beff:fe69:a313
 Hostname=slw-nas.local

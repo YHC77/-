@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/grandcat/zeroconf"
 )
 
 func TestParsePortRange(t *testing.T) {
@@ -34,6 +37,17 @@ func TestNormalizeServiceType(t *testing.T) {
 func TestServiceLabel(t *testing.T) {
 	if got := serviceLabel("_device-info._tcp"); got != "device-info" {
 		t.Fatalf("unexpected label: %s", got)
+	}
+}
+
+func TestMergeServiceTypes(t *testing.T) {
+	got := mergeServiceTypes(
+		[]string{"_http._tcp.local", "_airplay._tcp", "invalid"},
+		[]string{"_http._tcp", "_qdiscover._tcp"},
+	)
+	want := []string{"_airplay._tcp", "_http._tcp", "_qdiscover._tcp"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("unexpected merged service types: got %v want %v", got, want)
 	}
 }
 
@@ -85,6 +99,8 @@ func TestFormatText(t *testing.T) {
 		Services: []Asset{{
 			ServiceName: "http",
 			Name:        "slw-nas",
+			IP:          "192.168.1.10",
+			Host:        "slw-nas.local",
 			IPv4:        "192.168.1.10",
 			Port:        5000,
 			Hostname:    "slw-nas.local",
@@ -94,10 +110,58 @@ func TestFormatText(t *testing.T) {
 		Answers: Answers{PTR: []string{"_http._tcp.local"}},
 	}
 	out := formatText(r)
-	for _, needle := range []string{"services:", "5000/tcp http:", "path=/", "answers:", "PTR:"} {
+	for _, needle := range []string{"services:", "5000/tcp http:", "IP=192.168.1.10", "Host=slw-nas.local", "path=/", "Banner:", "path=/", "answers:", "PTR:"} {
 		if !strings.Contains(out, needle) {
 			t.Fatalf("expected output to contain %q", needle)
 		}
+	}
+}
+
+func TestAssetJSONIncludesRequiredSurveyFields(t *testing.T) {
+	asset := Asset{
+		ServiceName: "qdiscover",
+		Name:        "slw-nas",
+		IP:          "192.168.1.10",
+		Host:        "slw-nas.local",
+		Port:        5000,
+		Banner: map[string]string{
+			"accessType": "https",
+			"model":      "TS-X64",
+		},
+	}
+
+	raw, err := json.Marshal(asset)
+	if err != nil {
+		t.Fatalf("marshal asset: %v", err)
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal asset: %v", err)
+	}
+	for _, key := range []string{"ip", "port", "host", "banner"} {
+		if _, ok := got[key]; !ok {
+			t.Fatalf("expected json field %q in %s", key, raw)
+		}
+	}
+}
+
+func TestBuildAssetPopulatesRequiredSurveyFields(t *testing.T) {
+	entry := zeroconf.NewServiceEntry("slw-nas", "_http._tcp", "local.")
+	entry.HostName = "slw-nas.local."
+	entry.Port = 5000
+	entry.Text = []string{"path=/"}
+	entry.TTL = 10
+
+	asset := buildAsset("_http._tcp", entry, "192.168.1.10", "fe80::265e:beff:fe69:a313")
+	if asset.IP != "192.168.1.10" {
+		t.Fatalf("expected preferred ip, got %q", asset.IP)
+	}
+	if asset.Host != "slw-nas.local" {
+		t.Fatalf("expected normalized host, got %q", asset.Host)
+	}
+	if asset.Banner["path"] != "/" {
+		t.Fatalf("expected parsed banner path, got %q", asset.Banner["path"])
 	}
 }
 
@@ -108,6 +172,8 @@ func TestFormatTextRequiredSampleDepth(t *testing.T) {
 				ServiceType: "_workstation._tcp",
 				ServiceName: "workstation",
 				Name:        "slw-nas [24:5e:be:69:a3:13]",
+				IP:          "192.168.1.10",
+				Host:        "slw-nas.local",
 				IPv4:        "192.168.1.10",
 				IPv6:        "fe80::265e:beff:fe69:a313",
 				Port:        9,
@@ -118,6 +184,8 @@ func TestFormatTextRequiredSampleDepth(t *testing.T) {
 				ServiceType: "_http._tcp",
 				ServiceName: "http",
 				Name:        "slw-nas",
+				IP:          "192.168.1.10",
+				Host:        "slw-nas.local",
 				IPv4:        "192.168.1.10",
 				IPv6:        "fe80::265e:beff:fe69:a313",
 				Port:        5000,
@@ -129,6 +197,8 @@ func TestFormatTextRequiredSampleDepth(t *testing.T) {
 				ServiceType: "_qdiscover._tcp",
 				ServiceName: "qdiscover",
 				Name:        "slw-nas",
+				IP:          "192.168.1.10",
+				Host:        "slw-nas.local",
 				IPv4:        "192.168.1.10",
 				IPv6:        "fe80::265e:beff:fe69:a313",
 				Port:        5000,
@@ -140,6 +210,8 @@ func TestFormatTextRequiredSampleDepth(t *testing.T) {
 				ServiceType: "_device-info._tcp",
 				ServiceName: "device-info",
 				Name:        "slw-nas(AFP)",
+				IP:          "192.168.1.10",
+				Host:        "slw-nas.local",
 				IPv4:        "192.168.1.10",
 				IPv6:        "fe80::265e:beff:fe69:a313",
 				Hostname:    "slw-nas.local",
@@ -150,6 +222,8 @@ func TestFormatTextRequiredSampleDepth(t *testing.T) {
 				ServiceType: "_afpovertcp._tcp",
 				ServiceName: "afpovertcp",
 				Name:        "slw-nas(AFP)",
+				IP:          "192.168.1.10",
+				Host:        "slw-nas.local",
 				IPv4:        "192.168.1.10",
 				IPv6:        "fe80::265e:beff:fe69:a313",
 				Port:        548,
@@ -175,6 +249,10 @@ func TestFormatTextRequiredSampleDepth(t *testing.T) {
 		"path=/",
 		"5000/tcp qdiscover:",
 		"accessType=https,accessPort=86,model=TS-X64,displayModel=TS-464C,fwVer=5.2.9,fwBuildNum=20260214",
+		"Banner:",
+		"accessType=https",
+		"accessPort=86",
+		"displayModel=TS-464C",
 		"device-info:",
 		"model=Xserve",
 		"548/tcp afpovertcp:",

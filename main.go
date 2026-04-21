@@ -36,6 +36,8 @@ type Asset struct {
 	ServiceType string            `json:"serviceType"`
 	ServiceName string            `json:"serviceName"`
 	Name        string            `json:"name"`
+	IP          string            `json:"ip"`
+	Host        string            `json:"host"`
 	Hostname    string            `json:"hostname"`
 	IPv4        string            `json:"ipv4"`
 	IPv6        string            `json:"ipv6"`
@@ -125,10 +127,7 @@ func runDiscovery(timeout time.Duration, ipNet *net.IPNet, portSet map[int]struc
 		return Result{}, fmt.Errorf("create mdns resolver: %w", err)
 	}
 
-	serviceTypes := discoverServiceTypes(resolver, timeout)
-	if len(serviceTypes) == 0 {
-		serviceTypes = append([]string{}, fallbackServiceTypes...)
-	}
+	serviceTypes := mergeServiceTypes(discoverServiceTypes(resolver, timeout), fallbackServiceTypes)
 
 	result := Result{}
 	result.Answers.PTR = make([]string, 0, len(serviceTypes))
@@ -159,19 +158,20 @@ func runDiscovery(timeout time.Duration, ipNet *net.IPNet, portSet map[int]struc
 				if _, ok := portSet[entry.Port]; !ok {
 					continue
 				}
-				for _, ip := range entry.AddrIPv4 {
+				ipv4s, ipv6s := entryIPs(ctx, entry)
+				for _, ip := range ipv4s {
 					if !ipNet.Contains(ip) {
 						continue
 					}
-					asset := buildAsset(serviceType, entry, ip.String(), firstIPv6(entry.AddrIPv6))
+					asset := buildAsset(serviceType, entry, ip.String(), firstIPv6(ipv6s))
 					key := fmt.Sprintf("%s|%d|%s", asset.IPv4, asset.Port, asset.ServiceType)
 					assets[key] = asset
 				}
-				for _, ip := range entry.AddrIPv6 {
+				for _, ip := range ipv6s {
 					if !ipNet.Contains(ip) {
 						continue
 					}
-					asset := buildAsset(serviceType, entry, firstIPv4(entry.AddrIPv4), ip.String())
+					asset := buildAsset(serviceType, entry, firstIPv4(ipv4s), ip.String())
 					key := fmt.Sprintf("%s|%d|%s", asset.IPv6, asset.Port, asset.ServiceType)
 					assets[key] = asset
 				}
@@ -234,14 +234,37 @@ func discoverServiceTypes(resolver *zeroconf.Resolver, timeout time.Duration) []
 	}
 }
 
+func mergeServiceTypes(lists ...[]string) []string {
+	set := map[string]struct{}{}
+	for _, list := range lists {
+		for _, serviceType := range list {
+			serviceType = normalizeServiceType(serviceType)
+			if serviceType == "" {
+				continue
+			}
+			set[serviceType] = struct{}{}
+		}
+	}
+
+	result := make([]string, 0, len(set))
+	for serviceType := range set {
+		result = append(result, serviceType)
+	}
+	sort.Strings(result)
+	return result
+}
+
 func buildAsset(serviceType string, entry *zeroconf.ServiceEntry, ipv4, ipv6 string) Asset {
 	txt := append([]string{}, entry.Text...)
 	banner := parseBanner(txt)
+	hostname := strings.TrimSuffix(entry.HostName, ".")
 	return Asset{
 		ServiceType: normalizeServiceType(serviceType),
 		ServiceName: serviceLabel(serviceType),
 		Name:        entry.Instance,
-		Hostname:    strings.TrimSuffix(entry.HostName, "."),
+		IP:          preferredIP(ipv4, ipv6),
+		Host:        preferredHost(hostname, entry.Instance),
+		Hostname:    hostname,
 		IPv4:        ipv4,
 		IPv6:        ipv6,
 		Port:        entry.Port,
@@ -249,6 +272,38 @@ func buildAsset(serviceType string, entry *zeroconf.ServiceEntry, ipv4, ipv6 str
 		TXT:         txt,
 		Banner:      banner,
 	}
+}
+
+func entryIPs(ctx context.Context, entry *zeroconf.ServiceEntry) ([]net.IP, []net.IP) {
+	ipv4s := append([]net.IP{}, entry.AddrIPv4...)
+	ipv6s := append([]net.IP{}, entry.AddrIPv6...)
+	if len(ipv4s)+len(ipv6s) > 0 {
+		return ipv4s, ipv6s
+	}
+
+	host := strings.TrimSuffix(strings.TrimSpace(entry.HostName), ".")
+	if host == "" {
+		return ipv4s, ipv6s
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+
+	addrs, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
+	if err != nil {
+		return ipv4s, ipv6s
+	}
+	for _, addr := range addrs {
+		ip := addr.IP
+		if ip == nil {
+			continue
+		}
+		if ip.To4() != nil {
+			ipv4s = append(ipv4s, ip)
+			continue
+		}
+		ipv6s = append(ipv6s, ip)
+	}
+	return ipv4s, ipv6s
 }
 
 func parseBanner(txt []string) map[string]string {
@@ -389,6 +444,20 @@ func firstIPv6(ips []net.IP) string {
 	return ips[0].String()
 }
 
+func preferredIP(ipv4, ipv6 string) string {
+	if strings.TrimSpace(ipv4) != "" {
+		return ipv4
+	}
+	return ipv6
+}
+
+func preferredHost(hostname, name string) string {
+	if strings.TrimSpace(hostname) != "" {
+		return hostname
+	}
+	return name
+}
+
 func formatText(result Result) string {
 	var b strings.Builder
 	b.WriteString("services:\n")
@@ -400,6 +469,8 @@ func formatText(result Result) string {
 			fmt.Fprintf(&b, "%s:\n", s.ServiceName)
 		}
 		fmt.Fprintf(&b, "Name=%s\n", s.Name)
+		fmt.Fprintf(&b, "IP=%s\n", valueOrDash(preferredIP(s.IP, preferredIP(s.IPv4, s.IPv6))))
+		fmt.Fprintf(&b, "Host=%s\n", valueOrDash(preferredHost(s.Host, s.Hostname)))
 		fmt.Fprintf(&b, "IPv4=%s\n", valueOrDash(s.IPv4))
 		fmt.Fprintf(&b, "IPv6=%s\n", valueOrDash(s.IPv6))
 		fmt.Fprintf(&b, "Hostname=%s\n", valueOrDash(s.Hostname))
@@ -410,6 +481,7 @@ func formatText(result Result) string {
 			}
 			fmt.Fprintf(&b, "%s\n", txt)
 		}
+		writeBannerText(&b, s)
 	}
 	b.WriteString("answers:\n")
 	b.WriteString("PTR:\n")
@@ -420,6 +492,31 @@ func formatText(result Result) string {
 		fmt.Fprintf(&b, "%s\n", ptr)
 	}
 	return b.String()
+}
+
+func writeBannerText(b *strings.Builder, s Asset) {
+	banner := s.Banner
+	if len(banner) == 0 && len(s.TXT) > 0 {
+		banner = parseBanner(s.TXT)
+	}
+	if len(banner) == 0 {
+		return
+	}
+
+	keys := make([]string, 0, len(banner))
+	for key := range banner {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	b.WriteString("Banner:\n")
+	for _, key := range keys {
+		if strings.TrimSpace(banner[key]) == "" {
+			fmt.Fprintf(b, "%s\n", key)
+			continue
+		}
+		fmt.Fprintf(b, "%s=%s\n", key, banner[key])
+	}
 }
 
 func valueOrDash(s string) string {
