@@ -138,9 +138,14 @@ func runDiscovery(timeout time.Duration, ipNet *net.IPNet, portSet map[int]struc
 
 	assets := map[string]Asset{}
 	for _, serviceType := range serviceTypes {
+		browseResolver, err := zeroconf.NewResolver(nil)
+		if err != nil {
+			return Result{}, fmt.Errorf("create mdns browse resolver: %w", err)
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		entries := make(chan *zeroconf.ServiceEntry)
-		err := resolver.Browse(ctx, serviceType, "local.", entries)
+		err = browseResolver.Browse(ctx, serviceType, "local.", entries)
 		if err != nil {
 			cancel()
 			continue
